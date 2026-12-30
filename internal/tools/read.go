@@ -30,7 +30,7 @@ const (
 	maxHits = 30
 	// searchFetch is the per_page of a search request; a full page means there may be more.
 	searchFetch = 100
-	// searchHint is the truncation hint of a search hit body.
+	// searchHint is the truncation hint of the body and cards of a search hit.
 	searchHint = "read it with get_post full=true"
 	// memberPage and maxMembers bound list_members without query. maxMembers is a
 	// multiple of memberPage, so the pages end exactly at the cap.
@@ -51,12 +51,12 @@ type readPostsIn struct {
 	Before       string `json:"before,omitempty" jsonschema:"Read the posts older than this post id (page backwards)"`
 	Since        string `json:"since,omitempty" jsonschema:"Posts since this time: 2h, 30m, 45s, 3d, ISO date/datetime, or epoch ms"`
 	Limit        int    `json:"limit,omitempty" jsonschema:"Max posts to fetch and show (default 30, max 200); on a thread it counts replies and the root is shown on top of them"`
-	Full         bool   `json:"full,omitempty" jsonschema:"Print message bodies in full instead of cutting them at 500 chars"`
+	Full         bool   `json:"full,omitempty" jsonschema:"Print message bodies and cards in full instead of cutting them at 500 chars"`
 }
 
 type getPostIn struct {
 	PostID string `json:"post_id" jsonschema:"26-char post id"`
-	Full   bool   `json:"full,omitempty" jsonschema:"Print the message body in full instead of cutting it at 500 chars"`
+	Full   bool   `json:"full,omitempty" jsonschema:"Print the message body and cards in full instead of cutting them at 500 chars"`
 }
 
 // registerRead adds list_channels, read_posts, get_post, search, list_members and whoami.
@@ -69,12 +69,13 @@ func registerRead(s *mcp.Server, c *mattermost.Context, version string) {
 		"Read posts from a Mattermost channel. Branches: thread_root_id → a thread's root plus its newest replies; "+
 			"pinned → pinned posts; before → posts older than a post id; since → posts since a time "+
 			"(\"2h\", \"30m\", ISO date, epoch ms); otherwise latest posts (limit, default 30). "+
-			"Bodies are cut at 500 chars unless full=true.",
+			"Bodies and cards (message attachments of bots and webhooks) are cut at 500 chars unless full=true.",
 		func(ctx context.Context, in readPostsIn) (string, error) { return readPosts(ctx, c, in) },
 		limitRange, defaultTo("limit", defaultLimit))
 	addTool(s, c, "get_post",
-		"Read one Mattermost post by id — its channel, author, body, reactions and attachments. Use it to check "+
-			"a single post instead of reading the channel and filtering.",
+		"Read one Mattermost post by id — its channel, author, body, cards (message attachments of bots and "+
+			"webhooks), reactions and file attachments. Use it to check a single post instead of reading the "+
+			"channel and filtering.",
 		func(ctx context.Context, in getPostIn) (string, error) { return getPost(ctx, c, in) })
 	addTool(s, c, "search",
 		`Search Mattermost posts or files across the team by keyword (type: "posts" or "files").`,
@@ -364,6 +365,7 @@ func search(ctx context.Context, c *mattermost.Context, in searchIn) (string, er
 		body := mattermost.Truncate(p.Message, searchHint, mattermost.MaxBodyChars)
 		lines = append(lines, fmt.Sprintf("%s (%s) in %s: %s (post %s)",
 			who, mattermost.RelTime(p.CreateAt, now), channels[p.ChannelId], body, p.Id))
+		lines = append(lines, mattermost.CardLines(p, false, searchHint)...)
 	}
 	return strings.Join(lines, "\n") + capNote, nil
 }

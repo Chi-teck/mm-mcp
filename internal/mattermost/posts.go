@@ -20,7 +20,7 @@ const NoPosts = "(no posts)"
 type PostsOptions struct {
 	// Limit keeps only the newest Limit posts; 0 or below shows all of them.
 	Limit int
-	// Full prints bodies whole instead of cutting them at MaxBodyChars.
+	// Full prints bodies and cards whole instead of cutting them at MaxBodyChars.
 	Full bool
 	// NoPaging suppresses the `pass before=<id>` hint, for callers whose list
 	// is not a channel page (get_post) or cannot page with `before` (pinned
@@ -75,9 +75,9 @@ func ShownPosts(list *model.PostList, limit int) (shown []*model.Post, total int
 // `  ↳ … (post <id>, thread <root_id>)` when the line above is of the same
 // thread and as `…, reply to <root_id>: …` otherwise; system messages carry
 // `[system]` in place of the author and edited posts `(edited)` after the
-// time. Each post is followed by its `[file]`, unavailable-file and
-// `[reactions]` lines. The list ends in the paging hint when the server
-// reports older posts (prev_post_id) or the list was trimmed to opts.Limit. Usernames
+// time. Each post is followed by its `[card]` (see CardLines), `[file]`,
+// unavailable-file and `[reactions]` lines. The list ends in the paging hint
+// when the server reports older posts (prev_post_id) or the list was trimmed to opts.Limit. Usernames
 // come from names, by user id; a missing id is shown as is. An empty result is NoPosts.
 func FormatPosts(list *model.PostList, names map[string]string, now time.Time, opts PostsOptions) string {
 	shown, total := ShownPosts(list, opts.Limit)
@@ -111,6 +111,7 @@ func FormatPosts(list *model.PostList, names map[string]string, now time.Time, o
 			lines = append(lines, fmt.Sprintf("%s %s, reply to %s: %s (post %s)", who, when, post.RootId, body, post.Id))
 			prevThread = post.RootId
 		}
+		lines = append(lines, CardLines(post, opts.Full, FullHint)...)
 		var files []*model.FileInfo
 		if post.Metadata != nil {
 			files = post.Metadata.Files
@@ -132,6 +133,71 @@ func FormatPosts(list *model.PostList, names map[string]string, now time.Time, o
 			Plural(len(shown), "post", "posts"), shown[0].Id))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// CardLines renders the message attachments of post, the coloured boxes that bots and webhooks
+// post, as `  [card] …` with the further lines of a card indented under it. Unless full, each card
+// is cut at MaxBodyChars with hint. A post without cards has no lines.
+func CardLines(post *model.Post, full bool, hint string) []string {
+	var lines []string
+	for _, card := range post.Attachments() {
+		text := cardText(card)
+		if !full {
+			text = Truncate(text, hint, MaxBodyChars)
+		}
+		lines = append(lines, "  [card] "+strings.ReplaceAll(text, "\n", "\n    "))
+	}
+	return lines
+}
+
+// cardText is the content of card in the order the Mattermost UI shows it. The fallback text
+// stands in for a card with nothing else to print.
+func cardText(card *model.MessageAttachment) string {
+	var parts []string
+	add := func(s string) {
+		if s = strings.TrimSpace(s); s != "" {
+			parts = append(parts, s)
+		}
+	}
+	add(card.Pretext)
+	add(card.AuthorName)
+	title := card.Title
+	if card.TitleLink != "" {
+		title += " (" + card.TitleLink + ")"
+	}
+	add(title)
+	add(card.Text)
+	if card.ImageURL != "" {
+		add("Image: " + card.ImageURL)
+	}
+	for _, field := range card.Fields {
+		value := fieldValue(field.Value)
+		if field.Title != "" {
+			value = field.Title + ": " + value
+		}
+		add(value)
+	}
+	// Zabbix repeats the title link in the footer.
+	if card.Footer != card.TitleLink {
+		add(card.Footer)
+	}
+	if len(parts) == 0 {
+		return cmp.Or(strings.TrimSpace(card.Fallback), "(no text)")
+	}
+	return strings.Join(parts, "\n")
+}
+
+// fieldValue renders the value of a card field, normally a string. A JSON number is a float64,
+// which fmt.Sprint would print in exponent notation when large.
+func fieldValue(v any) string {
+	switch v := v.(type) {
+	case nil:
+		return ""
+	case float64:
+		return strconv.FormatFloat(v, 'f', -1, 64)
+	default:
+		return fmt.Sprint(v)
+	}
 }
 
 // reactionSummary renders `:thumbsup: 2 :eyes: 1` in first-seen order, or ""

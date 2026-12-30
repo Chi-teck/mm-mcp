@@ -6,10 +6,10 @@ import (
 	"unicode/utf8"
 )
 
-// MaxBodyChars is where post bodies are cut unless the caller passes full=true.
+// MaxBodyChars is where post bodies and cards are cut unless the caller passes full=true.
 const MaxBodyChars = 500
 
-// FullHint is the Truncate hint for post bodies.
+// FullHint is the Truncate hint for post bodies and cards.
 const FullHint = "pass full=true for the whole message"
 
 // HumanSize renders a byte count as `N B` below 1 KiB, then KB/MB/GB/TB with one decimal

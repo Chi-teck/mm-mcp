@@ -99,7 +99,7 @@ hosts use to decide what to prompt for.
 |-------------------|-----------------------------|-------------------------------------------------------------------------------|
 | `list_channels`   | read-only                   | List your channels in the team.                                               |
 | `read_posts`      | read-only                   | Latest posts, posts since a time or before a post, pinned posts, or a thread. |
-| `get_post`        | read-only                   | One post by id, with reactions and attachments.                               |
+| `get_post`        | read-only                   | One post by id, with cards, reactions and attachments.                        |
 | `search`          | read-only                   | Search posts or files by keyword.                                             |
 | `list_members`    | read-only                   | List a channel's members, or fuzzy-match usernames.                           |
 | `whoami`          | read-only                   | Your account, team, server and mm-mcp settings.                               |

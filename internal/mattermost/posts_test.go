@@ -2,6 +2,7 @@ package mattermost
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -257,6 +258,94 @@ func TestFormatPosts(t *testing.T) {
 				t.Errorf("got\n%s\nwant\n%s", got, tt.want)
 			}
 		})
+	}
+}
+
+// cardPost is a post whose props.attachments is attachments, a JSON array, decoded as from a response.
+func cardPost(t *testing.T, message, attachments string) *model.Post {
+	t.Helper()
+	post := &model.Post{Id: "p1", UserId: "u1", CreateAt: ago(time.Hour), Message: message}
+	if err := json.Unmarshal([]byte(`{"props":{"attachments":`+attachments+`}}`), post); err != nil {
+		t.Fatal(err)
+	}
+	return post
+}
+
+func TestFormatPostsCards(t *testing.T) {
+	long := strings.Repeat("x", 501)
+	tests := []struct {
+		name        string
+		message     string
+		attachments string
+		full        bool
+		want        string // after the post line
+	}{
+		{
+			name: "zabbix alert: empty body, title link repeated in the footer",
+			attachments: `[{"id":0,"color":"#009900","title":"Resolved in 46s: site down","title_link":"https://z.example.com/e?a=1&b=2",
+				"text":"","fields":[{"title":"Host","value":"example.com [192.0.2.9]","short":true},
+				{"title":"Event tags","value":"` + "`   `" + `","short":true},{"title":"Trigger description","value":"","short":true}],
+				"footer":"https://z.example.com/e?a=1&b=2","ts":null}]`,
+			want: "\n  [card] Resolved in 46s: site down (https://z.example.com/e?a=1&b=2)\n" +
+				"    Host: example.com [192.0.2.9]\n" +
+				"    Event tags: `   `\n" +
+				"    Trigger description:",
+		},
+		{
+			name:    "every part in order, next to the body",
+			message: "build finished",
+			attachments: `[{"fallback":"not shown","pretext":"pre","author_name":"ci","title":"Build","text":"line 1\nline 2",
+				"fields":[{"title":"Count","value":1500000},{"title":"","value":"untitled"},{"title":"None","value":null},{"title":"","value":""},null],
+				"image_url":"https://example.com/i.png","footer":"foot"}]`,
+			want: "\n  [card] pre\n    ci\n    Build\n    line 1\n    line 2\n    Image: https://example.com/i.png\n" +
+				"    Count: 1500000\n    untitled\n    None:\n    foot",
+		},
+		{
+			name:        "several cards, fallback, nothing to print",
+			attachments: `[{"text":"one"},{"fallback":"two"},{"color":"#ff0000"}]`,
+			want:        "\n  [card] one\n  [card] two\n  [card] (no text)",
+		},
+		{
+			name:        "each card is cut on its own",
+			message:     "body",
+			attachments: `[{"text":"` + long + `"},{"text":"short"}]`,
+			want: "\n  [card] " + strings.Repeat("x", 500) +
+				"\n    **[truncated at 500 chars — pass full=true for the whole message]**\n  [card] short",
+		},
+		{
+			name:        "full",
+			attachments: `[{"text":"` + long + `"}]`,
+			full:        true,
+			want:        "\n  [card] " + long,
+		},
+		{
+			name:        "no cards",
+			message:     "body",
+			attachments: `[]`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			list := postList("", cardPost(t, tt.message, tt.attachments))
+			got := FormatPosts(list, map[string]string{"u1": "alice"}, postsNow, PostsOptions{Full: tt.full})
+			if want := "**alice** (1h ago): " + tt.message + " (post p1)" + tt.want; got != want {
+				t.Errorf("got\n%s\nwant\n%s", got, want)
+			}
+		})
+	}
+}
+
+func TestFormatPostsCardsBeforeFiles(t *testing.T) {
+	post := cardPost(t, "body", `[{"title":"card"}]`)
+	post.FileIds = []string{"f1"}
+	post.Metadata = &model.PostMetadata{
+		Files:     []*model.FileInfo{{Id: "f1", Name: "a.txt", MimeType: "text/plain", Size: 12}},
+		Reactions: []*model.Reaction{{EmojiName: "eyes"}},
+	}
+	got := FormatPosts(postList("", post), map[string]string{"u1": "alice"}, postsNow, PostsOptions{})
+	want := "**alice** (1h ago): body (post p1)\n  [card] card\n  [file] a.txt (text/plain, 12 B, id: f1)\n  [reactions] :eyes: 1"
+	if got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
 }
 

@@ -151,6 +151,24 @@ func TestSearchPostsNone(t *testing.T) {
 	}
 }
 
+func TestSearchPostsCards(t *testing.T) {
+	h := newHarness(t)
+	p := testPost(postID("p1"), testutil.TestChannelID, testutil.OtherID, "", time.Hour)
+	p.AddProp(model.PostPropsAttachments, []*model.MessageAttachment{
+		{Title: "Disk full", TitleLink: "https://example.com/1", Text: strings.Repeat("y", 501)},
+	})
+	h.fake.Handle(http.MethodPost, "/teams/{team_id}/posts/search", func(w http.ResponseWriter, _ *http.Request) {
+		testutil.WriteJSON(w, http.StatusOK, postList(p))
+	})
+	text := h.callOK(t, "search", map[string]any{"query": "from:bob", "type": "posts"})
+	head := "Disk full (https://example.com/1)"
+	want := "**bob** (1h ago) in mm-test:  (post " + p.Id + ")\n  [card] " + head + "\n    " +
+		strings.Repeat("y", 500-len(head)-1) + "\n    **[truncated at 500 chars — read it with get_post full=true]**"
+	if text != want {
+		t.Fatalf("got\n%s\nwant\n%s", text, want)
+	}
+}
+
 func TestSearchPostsSystem(t *testing.T) {
 	h := newHarness(t)
 	sys := testPost(postID("sys"), testutil.TestChannelID, testutil.OtherID, "bob joined the channel.", time.Hour)
