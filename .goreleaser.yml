@@ -15,20 +15,20 @@ before:
 builds:
   # Pure Go, so every target below cross-compiles from the Linux runner and the
   # binaries stay static. -trimpath keeps the build machine's paths out of them.
-  #
-  # No windows: the upload-root confinement (MM_MCP_UPLOAD_ROOT, refusing `/`
-  # and $HOME) is written and tested for POSIX paths only, and the tests do not
-  # build there (syscall.Mkfifo). Shipping it would be taking it on trust.
   - main: './cmd/mm-mcp'
     env:
       - 'CGO_ENABLED=0'
-    goos: ['linux', 'darwin']
+    goos: ['linux', 'darwin', 'windows']
     goarch: ['amd64', 'arm64']
     flags: ['-trimpath']
     ldflags: ['-s -w', '-X main.version={{ .Version }}']
 
 archives:
   - formats: ['tar.gz']
+    # Explorer opens zip without extra tools.
+    format_overrides:
+      - goos: 'windows'
+        formats: ['zip']
     name_template: '{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}'
     files: ['README.md']
 

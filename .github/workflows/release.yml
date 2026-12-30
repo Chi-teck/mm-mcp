@@ -1,7 +1,7 @@
-# Publishes a GitHub release when a v* tag is pushed: cross-compiled tar.gz
-# archives for linux and darwin, amd64 and arm64, plus checksums.txt and a
-# changelog built from the commits since the previous tag. Configured in
-# .goreleaser.yml.
+# Publishes a GitHub release when a v* tag is pushed: cross-compiled archives
+# for linux and darwin (tar.gz) and windows (zip), amd64 and arm64, plus
+# checksums.txt and a changelog built from the commits since the previous tag.
+# Configured in .goreleaser.yml.
 #
 #   git tag -a v1.0.0 -m 'v1.0.0' && git push origin v1.0.0
 name: Release

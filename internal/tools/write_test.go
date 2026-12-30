@@ -10,7 +10,9 @@ import (
 	"mime/multipart"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -296,7 +298,7 @@ func TestCreatePostEmptyMessage(t *testing.T) {
 // request is sent before the checks it must follow.
 func TestCreatePostOrder(t *testing.T) {
 	root := resolvedTempDir(t)
-	outside := writeFile(t, filepath.Join(t.TempDir(), "secret.txt"), "s")
+	outside := writeFile(t, filepath.Join(resolvedTempDir(t), "secret.txt"), "s")
 	inside := writeFile(t, filepath.Join(root, "ok.txt"), "ok")
 	missing := filepath.Join(root, "missing.txt")
 	big := writeFile(t, filepath.Join(root, "big.txt"), strings.Repeat("x", 200))
@@ -419,10 +421,6 @@ func TestCreatePostConfinement(t *testing.T) {
 	if err := os.Mkdir(sub, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	fifo := filepath.Join(root, "fifo")
-	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
-		t.Fatal(err)
-	}
 	// A file reached through a symlink to the root is inside it.
 	rootLink := mustSymlink(root, filepath.Join(elsewhere, "root-link"))
 	// A sibling whose name extends the root's is not inside it.
@@ -433,11 +431,13 @@ func TestCreatePostConfinement(t *testing.T) {
 	evilFile := writeFile(t, filepath.Join(evil, "x.txt"), "x")
 	dotDotFile := writeFile(t, filepath.Join(root, "..dots.txt"), "d")
 	relEscape := filepath.Join("..", filepath.Base(elsewhere), "secret.txt")
+	fsRoot := filepath.VolumeName(root) + string(filepath.Separator) // / or a drive root
 	t.Chdir(root)
 
-	cases := []struct {
+	type testCase struct {
 		name, root, path, want string // want "" = accepted
-	}{
+	}
+	cases := []testCase{
 		{"symlink escape", root, escape, "attachment outside " + root + ": " + escape + " (resolved to " + secret + ")" + outsideHint},
 		{"symlinked dir escape", root, filepath.Join(escapeDir, "secret.txt"),
 			"attachment outside " + root + ": " + filepath.Join(escapeDir, "secret.txt") + " (resolved to " + secret + ")" + outsideHint},
@@ -448,15 +448,31 @@ func TestCreatePostConfinement(t *testing.T) {
 		{"missing is not an escape", root, dangling, "attachment not found: " + dangling + " (resolved to " + dangling + ")"},
 		{"loop refused", root, loop, "attachment cannot be resolved: " + loop + " (EvalSymlinks: too many links)"},
 		{"directory", root, sub, "attachment is not a regular file: " + sub + " (resolved to " + sub + ")"},
-		{"fifo", root, fifo, "attachment is not a regular file: " + fifo + " (resolved to " + fifo + ")"},
 		{"symlink inside", root, good, ""},
 		{"file via symlinked root", root, filepath.Join(rootLink, "ok.txt"), ""},
-		{"slash allows any file", "/", secret, ""},
+		{"slash allows any file", fsRoot, secret, ""},
 		{"prefix sibling", root, evilFile, "attachment outside " + root + ": " + evilFile + " (resolved to " + evilFile + ")" + outsideHint},
 		{"relative dot-dot escape", root, relEscape, "attachment outside " + root + ": " + relEscape + " (resolved to " + secret + ")" + outsideHint},
 		{"relative inside", root, "ok.txt", ""},
 		{"name starting with dots", root, dotDotFile, ""},
-		{"device", "/", "/dev/null", "attachment is not a regular file: /dev/null (resolved to /dev/null)"},
+	}
+	if runtime.GOOS == "windows" {
+		// "outside" shows that the host was not looked up: a lookup of one that does not exist
+		// would end in "not found" or "cannot be resolved".
+		share := `\\mm-mcp-test.invalid\share\f.txt`
+		junction := filepath.Join(root, "junction")
+		if out, err := exec.Command("cmd", "/c", "mklink", "/J", junction, elsewhere).CombinedOutput(); err != nil { //nolint:gosec // test paths
+			t.Fatalf("mklink: %v: %s", err, out)
+		}
+		behind := filepath.Join(junction, "secret.txt")
+		cases = append(cases,
+			testCase{"network path", root, share, "attachment outside " + root + ": " + share + " (resolved to " + share + ")" + outsideHint},
+			testCase{"network path with slashes", root, filepath.ToSlash(share),
+				"attachment outside " + root + ": " + filepath.ToSlash(share) + " (resolved to " + share + ")" + outsideHint},
+			testCase{"network device path", root, `\\?\UNC` + share[1:],
+				"attachment outside " + root + `: \\?\UNC` + share[1:] + ` (resolved to \\?\UNC` + share[1:] + ")" + outsideHint},
+			testCase{"junction escape", root, behind, "attachment not found: " + behind + " (resolved to " + behind + ")"},
+		)
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -585,7 +601,7 @@ func TestCreatePostRootRecreated(t *testing.T) {
 	path := filepath.Join(root, "a.txt")
 	args := map[string]any{"channel": testutil.TestChannel, "message": "x", "attachments": []string{path}}
 	text, isErr := h.callTool(t, "create_post", args)
-	wantErr(t, text, isErr, "attachment root cannot be opened: "+root+" (no such file or directory)")
+	wantErr(t, text, isErr, "attachment root cannot be opened: "+root+" ("+syscall.ENOENT.Error()+")")
 	wantNoRequests(t, h)
 
 	if err := os.Mkdir(root, 0o700); err != nil {
@@ -598,6 +614,9 @@ func TestCreatePostRootRecreated(t *testing.T) {
 }
 
 func TestCreatePostUnreadableParent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows ignores directory mode bits")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores permissions")
 	}

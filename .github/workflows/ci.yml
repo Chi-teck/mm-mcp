@@ -63,3 +63,22 @@ jobs:
 
       - name: build
         run: go build -o mm-mcp ./cmd/mm-mcp
+
+  # The upload-root protection and the download names depend on how Windows
+  # reads paths, so the tests run there too. Formatting and lint do not depend
+  # on the system; the job above covers them.
+  windows:
+    name: windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        run: go test ./...

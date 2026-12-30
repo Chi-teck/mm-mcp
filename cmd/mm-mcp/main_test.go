@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -365,6 +366,9 @@ func TestMainProcess(t *testing.T) {
 // get_post call that hangs on the fake server and returns once it is in flight.
 func startMain(t *testing.T, grace time.Duration) (*exec.Cmd, *bytes.Buffer) {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows cannot send SIGTERM")
+	}
 	fake := testutil.New(t)
 	inFlight := make(chan struct{}, 1)
 	fake.Handle(http.MethodGet, "/posts/{post_id}", func(_ http.ResponseWriter, r *http.Request) {

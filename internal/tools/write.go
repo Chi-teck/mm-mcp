@@ -207,6 +207,12 @@ func check(root string, args []string) ([]*attachment, error) {
 		if err != nil {
 			return nil, fmt.Errorf("attachment cannot be resolved: %s (%s)", arg, errnoText(err))
 		}
+		// Looking up \\host\share\file makes Windows contact the host, possibly with the user's
+		// credentials, so such a path outside the root is refused unseen. Its volume is longer
+		// than a drive letter; off Windows every volume is empty.
+		if vol := filepath.VolumeName(abs); len(vol) > len("C:") && !strings.EqualFold(vol, filepath.VolumeName(root)) {
+			return nil, outsideErr(root, arg, abs)
+		}
 		resolved, err := filepath.EvalSymlinks(abs)
 		if errors.Is(err, fs.ErrNotExist) {
 			files = append(files, &attachment{arg: arg, abs: abs, missing: true})
@@ -220,12 +226,16 @@ func check(root string, args []string) ([]*attachment, error) {
 		case err == nil && rel == ".":
 			return nil, fmt.Errorf("attachment is %s itself, not a file: %s", root, arg)
 		case err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel):
-			return nil, fmt.Errorf("attachment outside %s: %s (resolved to %s) — set %s to allow it",
-				root, arg, resolved, config.EnvUploadRoot)
+			return nil, outsideErr(root, arg, resolved)
 		}
 		files = append(files, &attachment{arg: arg, abs: abs, real: resolved, rel: rel})
 	}
 	return files, nil
+}
+
+func outsideErr(root, arg, resolved string) error {
+	return fmt.Errorf("attachment outside %s: %s (resolved to %s) — set %s to allow it",
+		root, arg, resolved, config.EnvUploadRoot)
 }
 
 // errnoText is the reason of a path error without the operation and path it repeats.

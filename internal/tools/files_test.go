@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -72,9 +73,10 @@ func wantSaved(t *testing.T, got, path, body string) {
 }
 
 func TestGetFileNames(t *testing.T) {
-	cases := []struct {
+	type testCase struct {
 		name, arg, disposition, want string
-	}{
+	}
+	cases := []testCase{
 		{"plain disposition", "", `attachment; filename="report.pdf"`, "report.pdf"},
 		{"rfc 5987", "", `attachment; filename="x.txt"; filename*=UTF-8''%D0%BE%D1%82%D1%87%D1%91%D1%82.txt`, "отчёт.txt"},
 		{"name wins", "mine.txt", `attachment; filename="report.pdf"`, "mine.txt"},
@@ -85,6 +87,20 @@ func TestGetFileNames(t *testing.T) {
 		{"dot dot", "..", "", testFileID + ".bin"},
 		{"dot", ".", "", testFileID + ".bin"},
 		{"control chars", "a\x00b\nc\x7f.txt", "", "a_b_c_.txt"},
+	}
+	// Names special on Windows only: the last field is what it saves; other systems keep the name.
+	for _, tc := range []testCase{
+		{"stream", "report:final.txt", "", "report_final.txt"},
+		{"refused chars", `a<b>c"d|e?f*.txt`, "", "a_b_c_d_e_f_.txt"},
+		{"device", "NUL", "", "_NUL"},
+		{"device in lower case", "con", "", "_con"},
+		{"trailing dots and spaces", "report.txt. .", "", "report.txt"},
+		{"only dots", "...", "", testFileID + ".bin"},
+	} {
+		if runtime.GOOS != "windows" {
+			tc.want = tc.arg
+		}
+		cases = append(cases, tc)
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -121,6 +137,9 @@ func TestGetFileServerDisposition(t *testing.T) {
 		"notes 10:30.txt": "notes 10:30.txt",
 		"x=y.pdf":         "x=y.pdf",
 		"a/b@c.txt":       "a_b@c.txt",
+	}
+	if runtime.GOOS == "windows" {
+		cases["notes 10:30.txt"] = "notes 10_30.txt"
 	}
 	for name, want := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -178,7 +197,7 @@ func TestGetFileCollisionRandomSuffix(t *testing.T) {
 		}
 	}
 	got := h.callOK(t, "get_file", map[string]any{"file_id": testFileID, "name": "x.txt"})
-	m := regexp.MustCompile(`^Saved (.*/x-[a-z0-9]{6}\.txt) \(file id: ` + testFileID + `\)$`).FindStringSubmatch(got)
+	m := regexp.MustCompile(`^Saved (.*[/\\]x-[a-z0-9]{6}\.txt) \(file id: ` + testFileID + `\)$`).FindStringSubmatch(got)
 	if m == nil {
 		t.Fatalf("got %q", got)
 	}
@@ -337,7 +356,10 @@ func TestGetFileMissingDir(t *testing.T) {
 	h := newDownloadHarness(t, dir)
 	serveFile(h, "", "body")
 	text, isErr := h.callTool(t, "get_file", map[string]any{"file_id": testFileID, "name": "a.txt"})
-	wantErr(t, text, isErr, "cannot save a.txt: open "+filepath.Join(dir, "a.txt")+": no such file or directory")
+	// The reason that follows is the system's own wording.
+	if want := "cannot save a.txt: open " + filepath.Join(dir, "a.txt") + ": "; !isErr || !strings.HasPrefix(text, want) {
+		t.Fatalf("got %q (isError %v), want prefix %q", text, isErr, want)
+	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatalf("directory was created: %v", err)
 	}

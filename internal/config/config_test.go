@@ -2,7 +2,9 @@ package config
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -14,6 +16,11 @@ func env(m map[string]string) func(string) (string, bool) {
 		v, ok := m[k]
 		return v, ok
 	}
+}
+
+// rootOf is the filesystem root path is on: / or a drive root.
+func rootOf(path string) string {
+	return filepath.VolumeName(path) + string(filepath.Separator)
 }
 
 func TestLoad(t *testing.T) {
@@ -81,7 +88,7 @@ func TestLoad(t *testing.T) {
 		{
 			name: "upload root slash",
 			env:  base(map[string]string{EnvUploadRoot: "/"}),
-			want: Config{URL: "https://mm.example.com", Token: secret, Team: "team", UploadRoot: "/"},
+			want: Config{URL: "https://mm.example.com", Token: secret, Team: "team", UploadRoot: rootOf(realCwd)},
 		},
 		{
 			name:    "all missing",
@@ -196,6 +203,21 @@ func TestLoadDefaultUploadRootUnsafe(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // the home directory on Windows
+	// The real Windows directory on Windows, a stand-in elsewhere.
+	windows := os.Getenv("SystemRoot")
+	if windows == "" {
+		windows = t.TempDir()
+		t.Setenv("SystemRoot", windows)
+		if err := os.Mkdir(filepath.Join(windows, "System32"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	project := filepath.Join(home, "project")
+	if err := os.Mkdir(project, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	root := rootOf(home)
 	base := map[string]string{EnvURL: "http://localhost:8065", EnvToken: secret, EnvTeam: "t"}
 	explicit := func(root string) map[string]string {
 		m := map[string]string{EnvUploadRoot: root}
@@ -210,10 +232,13 @@ func TestLoadDefaultUploadRootUnsafe(t *testing.T) {
 		env       map[string]string
 		want      string
 	}{
-		{"defaulted to /", "/", base, ""},
+		{"defaulted to /", root, base, ""},
 		{"defaulted to home", home, base, ""},
-		{"explicit /", home, explicit("/"), "/"},
-		{"explicit home", "/", explicit(home), home},
+		{"defaulted to the Windows directory", windows, base, ""},
+		{"defaulted to a Windows system directory", filepath.Join(windows, "System32"), base, ""},
+		{"defaulted to a project", project, base, project},
+		{"explicit /", home, explicit(root), root},
+		{"explicit home", root, explicit(home), home},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -226,6 +251,30 @@ func TestLoadDefaultUploadRootUnsafe(t *testing.T) {
 				t.Fatalf("UploadRoot = %q, want %q", got.UploadRoot, tt.want)
 			}
 		})
+	}
+}
+
+// TestLoadDefaultUploadRootBehindJunction checks that the server still starts, without
+// attachments, in a directory that Go cannot resolve.
+func TestLoadDefaultUploadRootBehindJunction(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("only Windows has junctions")
+	}
+	target := t.TempDir()
+	if err := os.Mkdir(filepath.Join(target, "project"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	junction := filepath.Join(t.TempDir(), "junction")
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", junction, target).CombinedOutput(); err != nil { //nolint:gosec // test paths
+		t.Fatalf("mklink: %v: %s", err, out)
+	}
+	t.Chdir(filepath.Join(junction, "project"))
+	got, err := Load(env(map[string]string{EnvURL: "http://localhost:8065", EnvToken: secret, EnvTeam: "t"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.UploadRoot != "" {
+		t.Fatalf("UploadRoot = %q, want attachments disabled", got.UploadRoot)
 	}
 }
 
@@ -247,6 +296,9 @@ func TestLoadRelativeDownloadDir(t *testing.T) {
 }
 
 func TestLoadDownloadDirNotWritable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows ignores directory mode bits")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores permissions")
 	}

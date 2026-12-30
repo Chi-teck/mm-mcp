@@ -29,7 +29,7 @@ type Config struct {
 	// DownloadDir is an absolute, existing, writable directory, or "" when unset.
 	DownloadDir string
 	// UploadRoot is an absolute directory with symlinks resolved, or "" when attachments are
-	// disabled because the unset variable defaulted to / or the home directory.
+	// disabled because the unset variable defaulted to an unusable directory (see resolveUploadRoot).
 	UploadRoot string
 }
 
@@ -143,7 +143,7 @@ func checkDownloadDir(dir string) (string, error) {
 }
 
 // resolveUploadRoot resolves dir, or the working directory when dir is empty. A defaulted root
-// that is / or the home directory, where GUI hosts start servers, yields "" (attachments disabled).
+// that is unsafe or cannot be resolved yields "" (attachments disabled).
 func resolveUploadRoot(dir string) (string, error) {
 	defaulted := dir == ""
 	if defaulted {
@@ -158,12 +158,29 @@ func resolveUploadRoot(dir string) (string, error) {
 	}
 	resolved, err := filepath.EvalSymlinks(abs)
 	if err != nil {
+		if defaulted { // below a Windows junction, which Go does not resolve
+			return "", nil
+		}
 		return "", fmt.Errorf("cannot resolve %s", abs)
 	}
-	if defaulted && (resolved == string(filepath.Separator) || resolved == realHome()) {
+	if defaulted && unsafeDefault(resolved) {
 		return "", nil
 	}
 	return resolved, nil
+}
+
+// unsafeDefault reports whether the symlink-resolved dir is a place where GUI hosts start
+// servers: / or a drive root, the home directory, or the Windows directory or one below it.
+func unsafeDefault(dir string) bool {
+	if dir == filepath.Dir(dir) || dir == realHome() {
+		return true
+	}
+	windows := realDir(os.Getenv("SystemRoot")) // unset on other systems
+	if windows == "" {
+		return false
+	}
+	rel, err := filepath.Rel(windows, dir)
+	return err == nil && filepath.IsLocal(rel)
 }
 
 // realHome is the symlink-resolved home directory, or "" when it cannot be determined.
@@ -172,7 +189,15 @@ func realHome() string {
 	if err != nil {
 		return ""
 	}
-	resolved, err := filepath.EvalSymlinks(home)
+	return realDir(home)
+}
+
+// realDir is dir with symlinks resolved, or "" when it is empty or cannot be resolved.
+func realDir(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	resolved, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return ""
 	}

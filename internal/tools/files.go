@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -30,7 +31,8 @@ const (
 	maxNameAttempts = sequentialNames + 10
 	// maxErrorBody bounds how much of a failed download's body is read for its message.
 	maxErrorBody = 64 << 10
-	// maxNameBytes is NAME_MAX on Linux and macOS; longer names fail with ENAMETOOLONG.
+	// maxNameBytes is NAME_MAX on Linux and macOS; longer names fail with ENAMETOOLONG. Windows
+	// allows 255 UTF-16 units, which 255 bytes never exceed.
 	maxNameBytes = 255
 )
 
@@ -145,6 +147,7 @@ func rawDispositionName(header string) string {
 
 // sanitizeName makes name a single plain path element: separators and control characters
 // become `_`; "", "." and ".." come back as "" so the caller falls back to `<file_id>.bin`.
+// On Windows the name also goes through windowsName.
 func sanitizeName(name string) string {
 	name = strings.Map(func(r rune) rune {
 		if r == '/' || r == '\\' || unicode.IsControl(r) || r == unicode.ReplacementChar {
@@ -154,6 +157,26 @@ func sanitizeName(name string) string {
 	}, name)
 	if name == "." || name == ".." {
 		return ""
+	}
+	if runtime.GOOS == "windows" {
+		name = windowsName(name)
+	}
+	return name
+}
+
+// windowsName makes name one that Windows stores as given: characters it refuses, or reads as
+// the start of a hidden data stream (`:`), become `_`, trailing dots and spaces, which it drops,
+// are cut, and a device name such as NUL gets a leading `_`.
+func windowsName(name string) string {
+	name = strings.Map(func(r rune) rune {
+		if strings.ContainsRune(`<>:"|?*`, r) {
+			return '_'
+		}
+		return r
+	}, name)
+	name = strings.TrimRight(name, ". ")
+	if name != "" && !filepath.IsLocal(name) { // of plain names, only device names are not local
+		name = "_" + name
 	}
 	return name
 }
